@@ -503,6 +503,9 @@ def _live_status_panel(monitor: LiveMonitor) -> None:
     snapshot = monitor.snapshot()
     if snapshot.get("error"):
         st.error(snapshot["error"])
+        if snapshot.get("error_trace"):
+            with st.expander("Technical details"):
+                st.code(snapshot["error_trace"])
     if snapshot.get("frame_jpeg"):
         left, right = st.columns([1.7, 1], gap="medium")
         with left:
@@ -593,7 +596,7 @@ def _live_status_panel(monitor: LiveMonitor) -> None:
     if snapshot.get("running"):
         if st.button("Stop live monitoring", type="secondary", key="stop_live_monitor"):
             monitor.stop()
-            st.session_state.pop("live_monitor", None)
+            st.session_state["live_monitor"] = None
             st.rerun()
     elif snapshot.get("status") == "Monitor stopped":
         st.info("Camera stopped.")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+import traceback
 from queue import Empty, Full, Queue
 from collections import deque
 from datetime import datetime
@@ -587,6 +588,7 @@ class LiveMonitor:
             self._update(
                 status="Monitor stopped with an error",
                 error=f"{type(exc).__name__}: {exc}",
+                error_trace=traceback.format_exc(),
             )
         finally:
             if capture is not None:
