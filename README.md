@@ -1,231 +1,110 @@
-# 🛡️ SENTINEL AI
-### Intelligent Suspicious Activity Detection & Monitoring System
+# Sentinel AI — Suspicious Activity Detection
 
-**See the unusual. Understand the activity. Keep humans in control.**
+Local public-space video-monitoring dashboard combining the models supplied with this
+project and its related YOLOv8/LSTM project. The Streamlit interface supports live USB
+webcam monitoring, video upload for testing/review, annotated-video playback/download,
+per-person summaries, flagged timestamps, and a persistent local run history. The
+dashboard uses a responsive light-blue theme with subtle gradients, elevated cards,
+and a clear visual pipeline.
 
-SENTINEL AI is an AI-powered video surveillance and suspicious activity analysis system designed to identify unusual human activities in public environments using computer vision, object detection, temporal activity recognition, and anomaly detection.
+## What the models do
 
-The platform aims to transform traditional video monitoring into an intelligent, evidence-driven system that helps operators identify potentially unusual situations and prioritize them for human review.
+1. **Custom YOLO detector** (`best.pt`) predicts the model's trained frame labels:
+   `normal-action`, `suspicious-suspect`, `victim`, and `weapon`.
+   These labels are model guesses, not confirmation of a person's intent or of a real weapon.
+   Repeated `suspicious-suspect` boxes at 3 of 5 frames and 65% mean score are shown as
+   **unconfirmed** amber cues; the stricter review label still requires 4 of 5 frames and
+   85%. A weapon candidate requires at least 4 of 5 frames and an 80% mean score. All
+   remain unverified review cues. Raw per-frame counts can repeat the same person.
+2. **YOLO person tracker + YOLO11 pose model + XGBoost pose classifier** track people
+   and estimate `normal` or `suspicious` from each person's 17 keypoints. Person boxes
+   require at least three detector-supported frames in a five-frame window and eight
+   tracked frames before receiving a displayed person number. Pose
+   predictions are sampled every three frames and need repeated agreement before they
+   affect a person's label. The pose model is a limited estimate and was trained on
+   samples from one source video per class; its random frame split does not establish
+   accuracy on new cameras or scenes.
+3. **CNN + LSTM scene model** classifies 20 full-frame sequences as `concealing`,
+   `loitering`, or `normal`. It now receives full-frame input matching its training
+   pipeline. It does not identify which person performed an action, so it contributes
+   only a scene-level review cue. The shoplifting-focused notebook reports 19 training
+   and 5 validation sequences; broad accuracy cannot be expected. LSTM `loitering`
+   outputs are not treated as loitering events.
+4. **Frame anomaly model** (`abnormalevent.h5`) scores sampled 64×64 grayscale frames.
+   It now runs at the configured sampling stride, and its uncalibrated score is shown
+   separately from person activity because it does not identify a person or action.
+   The current 0.5 review cutoff is provisional: supplied normal and suspicious sample
+   clips produced similar scores in a small spot-check, so the model needs labeled,
+   held-out validation before its threshold can be trusted.
+5. **Track dwell rule** reports possible loitering when a person remains within 2.5% of
+   the frame diagonal for the configured duration (30 seconds by default). This is an
+   image-space heuristic for a mostly stationary camera; it can also flag someone
+   waiting, so review the footage before drawing conclusions.
 
----
+All active model checkpoints are included under `models/checkpoints/`, so a fresh clone
+has the files required by the app. Set `SENTINEL_LSTM_DIR` or `SENTINEL_POSE_DIR` only
+when you want to load those model files from another folder.
 
-## 🚀 Project Overview
+## Model files and attribution
 
-Traditional video surveillance requires continuous human attention, making it difficult to identify unusual activities across large amounts of footage.
+The bundled checkpoints are `yolov8n.pt`, `yolo11s-pose.pt`,
+`action_recognition_model.h5`, `action_classes.txt`, and `trained_model.json`. The custom
+activity detector `best.pt` and frame anomaly model `abnormalevent.h5` are at the project
+root. The custom detector was trained using a Roboflow dataset attributed to its provider
+under CC BY 4.0; see `README.roboflow.txt` and `README.dataset.txt` for the supplied
+dataset attribution. Check the licenses and redistribution terms that apply to each
+checkpoint before redistributing this repository.
 
-SENTINEL AI aims to address this challenge by combining multiple AI-driven analysis techniques to process video footage, detect people, analyze movement patterns, identify potential anomalies, and generate review candidates.
+Ultralytics code and models are provided under AGPL-3.0 by default; Ultralytics describes
+Enterprise licensing for projects that cannot comply with AGPL terms:
+[Ultralytics licensing](https://www.ultralytics.com/license). This repository does not
+include a separate license grant for third-party checkpoint authors.
 
-The system is designed around one important principle:
+Model results are review signals, not proof of wrongdoing. Weapon-class predictions can
+still be false positives even after temporal and score filtering. The LSTM classes are
+shoplifting-related, and the frame anomaly model makes a per-frame prediction without
+naming an action; neither is a general-purpose violence or threat detector. Review
+flagged footage with a human.
 
-**AI assists human decision-making; it does not replace it.**
+## Run locally
 
-## ✨ Key Features
-
-- **Person Detection:** Computer vision-based detection and localization of people in video footage.
-- **Object Tracking:** Temporary tracking IDs to associate observations across video frames.
-- **Activity Recognition:** Analysis of human movement and posture patterns.
-- **Temporal Analysis:** Examination of activity sequences over time rather than relying exclusively on individual frames.
-- **Anomaly Detection:** Identification of unusual patterns that may require additional attention.
-- **Suspicious Activity Assessment:** Combining available evidence to generate potential review candidates.
-- **Video Annotation:** Visualizing detection results, tracking information, timestamps, and analysis outputs.
-- **Alert Management:** Organizing potential events for human review.
-- **Monitoring Dashboard:** Providing visibility into video processing, system status, and analysis results.
-
-## 🧠 AI Pipeline
-
-The intended analysis workflow:
-
-```text
-       VIDEO INPUT
-            |
-            v
-     VIDEO PROCESSING
-            |
-            v
-      PERSON DETECTION
-            |
-            v
-      OBJECT TRACKING
-            |
-            v
-   MOVEMENT & POSTURE ANALYSIS
-            |
-            v
-     TEMPORAL ANALYSIS
-            |
-            v
-      ANOMALY DETECTION
-            |
-            v
-    EVIDENCE-BASED FUSION
-            |
-            v
-     REVIEW CANDIDATE
-            |
-            v
-       HUMAN REVIEW
-            |
-            v
-    REVIEW OUTCOME
-```
-
-Individual pipeline components may have different implementation and validation readiness. The diagram represents the intended architecture, not a claim that every stage is fully operational.
-
-## 🖥️ Dashboard
-
-SENTINEL AI includes a multi-section monitoring interface designed to provide visibility into the system.
-
-| Section | Purpose |
-|---|---|
-| COMMAND CENTER | Overall system overview |
-| LIVE DETECTION | Video analysis and detection visualization |
-| INTELLIGENCE | Activity and anomaly insights |
-| ALERT MANAGEMENT | Potential event review |
-| SYSTEM MONITORING | Processing and system health |
-| DEVELOPMENT STATUS | Implementation and readiness information |
-
-## 🔍 Detection and Analysis
-
-The system is designed to examine different types of visual and temporal information, including:
-
-- Human movement patterns.
-- Changes in body posture.
-- Standing, bending, crouching, and falling-related movements.
-- Unusual movement sequences.
-- Temporary tracking continuity.
-- Potentially anomalous activity patterns.
-
-Anomaly scores, detection confidence, and activity-classification confidence are treated as separate measurements.
-
-A high anomaly score alone does not establish suspicious activity.
-
-## 🔐 Safety & Responsible AI
-
-SENTINEL AI follows a human-in-the-loop approach.
-
-The project is designed with the following restrictions:
-
-- No facial recognition.
-- No demographic profiling.
-- No permanent identity assignment.
-- No criminal-intent inference.
-- No automatic incident confirmation.
-- No treating unidentified objects as confirmed weapons.
-- Human review is required for potential incidents.
-- Uncertain or insufficient evidence must remain explicitly uncertain.
-
-## 🛠️ Technology
-
-The project uses an AI and software engineering architecture involving:
-
-- Python
-- Computer Vision
-- Object Detection
-- Object Tracking
-- Temporal Activity Recognition
-- Anomaly Detection
-- FastAPI
-- Streamlit
-- React
-- Video Processing
-- REST APIs
-
-Specific model availability and integration depend on verified licensing, provenance, and implementation readiness.
-
-## 📊 Project Status
-
-SENTINEL AI is under active development.
-
-The project includes video-processing functionality, visual detection outputs, analysis components, and monitoring interfaces. Individual AI components still require independent testing and validation before they can be considered production-ready.
-
-| Component | Status |
-|---|---|
-| Video processing | Implemented; validation ongoing |
-| Person detection | Under validation |
-| Object tracking | Under improvement |
-| Temporal recognition | Under development and validation |
-| Anomaly detection | Under validation |
-| Evidence fusion | Under validation |
-| Human review | Implemented; validation ongoing |
-| Dashboard | Under development |
-| Production readiness | Not yet established |
-
-## ⚙️ Installation
-
-Clone the repository:
-
-```bash
-git clone <YOUR_REPOSITORY_URL>
-cd SENTINEL-AI
-```
-
-Create a virtual environment:
-
-```bash
-python -m venv .venv
-```
-
-Activate it on Windows:
+Python 3.12 is recommended for the supplied TensorFlow/Keras model checkpoints.
 
 ```powershell
-.venv\Scripts\Activate.ps1
+py -3.12 -m venv .venv312
+.\.venv312\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -m streamlit run app.py
 ```
 
-Install dependencies using the project's dependency manifest:
+Open the local URL printed by Streamlit.
+On Windows, `run_app.bat` starts the app using `.venv312`.
 
-```bash
-pip install -r requirements.txt
-```
+- Select **Live monitor** to start a connected USB webcam (camera index `0` is typical).
+  The page displays an annotated live feed, visible people, model signals, and recent alert
+   timestamps. Each tracked person gets a stable `Person 1`, `Person 2`, etc. label on
+   the bounding box. Unclassified tracks show `CHECKING`; normal labels require model
+   support, and repeated suspicious signals show a red review cue. Set the loiter review
+   duration to match the site. Connect the camera to the computer running Streamlit, and stop
+   monitoring before leaving the page.
+- Select **Analyze video** to upload an MP4/AVI/MOV/MKV clip for testing or review.
 
-Configure the required environment variables and model dependencies according to the project configuration.
+The first run loads the model checkpoints and can take longer. The default upload limit is
+512 MB. Webcam access is from the computer running Streamlit; processing stays local.
 
-Run the application using the project's configured entry points.
+## Local data
 
-**Note:** Actual startup commands and model requirements may differ depending on the selected application entry point and installed dependencies.
+Uploaded clips, annotated outputs, JSON reports, and analysis history are written under
+`outputs/`. This folder is git-ignored and can contain sensitive surveillance footage;
+manage or remove it according to your organization's retention policy.
 
-## 🧪 Testing
+## Troubleshooting
 
-Testing is an important part of the development process.
-
-The project uses automated tests and video-based validation to evaluate:
-
-- Detection accuracy.
-- Bounding-box coordinate correctness.
-- Tracking continuity.
-- Temporal consistency.
-- Missing observations.
-- Anomaly assessment.
-- Alert generation.
-- API behavior.
-- Video annotation output.
-
-Only executed tests and verified results should be reported as passing.
-
-## 🗺️ Future Improvements
-
-- More reliable person detection and localization.
-- Improved tracking continuity.
-- Better posture and fall recognition.
-- Reduced false-positive alerts.
-- Improved temporal activity understanding.
-- More explainable anomaly assessments.
-- Enhanced video annotation and visualization.
-- Comprehensive real-world performance evaluation.
-
-## ⚖️ License
-
-**License: `LicenseRef-Proprietary`**
-
-This project is proprietary. No permission to redistribute, modify, deploy, or commercially use the project is granted without explicit authorization.
-
-Model weights, datasets, third-party dependencies, and external implementations remain subject to their respective licenses and usage restrictions.
-
-## 👨‍💻 Project
-
-**SENTINEL AI — Intelligent Suspicious Activity Detection & Monitoring System**
-
-Developed as an AI-powered computer vision and software engineering project focused on intelligent video analysis, anomaly identification, and human-assisted monitoring.
-
----
-
-*Building smarter monitoring systems through responsible AI, computer vision, and human oversight.*
+- **Missing LSTM files:** put `yolov8n.pt`, `action_recognition_model.h5`, and
+  `action_classes.txt` in the related-project folder, or set `SENTINEL_LSTM_DIR`.
+- **Model load errors:** check the checkpoint path and install the dependencies in
+  `requirements.txt` using a supported Python version.
+- **Not classified:** a person must be tracked for at least 20 frames before the LSTM
+  produces its first action prediction.
+- **Browser video playback:** H.264 conversion uses `imageio-ffmpeg`; if conversion
+  is unavailable, the MP4V output can still be downloaded and played locally.
