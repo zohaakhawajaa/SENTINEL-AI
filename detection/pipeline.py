@@ -447,6 +447,7 @@ def analyze_video(
             if anomaly_score is not None:
                 draw_anomaly_score(annotated, anomaly_score)
             annotation_regions = []
+            drawn_person_boxes = []
             for (x1, y1, x2, y2), track_id in detections:
                 if track_id is None:
                     continue
@@ -489,6 +490,21 @@ def analyze_video(
                         color,
                         annotation_regions,
                     )
+                    drawn_person_boxes.append([x1, y1, x2, y2])
+
+            for candidate in person_candidates:
+                if any(box_iou(candidate, drawn) >= 0.35 for drawn in drawn_person_boxes):
+                    continue
+                x1, y1, x2, y2 = candidate
+                color = (0, 190, 255)
+                cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 2)
+                draw_person_annotation(
+                    annotated,
+                    candidate,
+                    "Person · CHECKING",
+                    color,
+                    annotation_regions,
+                )
 
             confirmed_boxes = [box for box, track_id in detections if track_id is not None]
             for candidate in person_candidates:
