@@ -42,7 +42,7 @@ from detection.stability import (
 
 SUSPICIOUS_ACTIONS = {"concealing"}
 ALERT_LABELS = {"victim", "weapon", "suspicious-suspect"}
-MIN_PERSON_SUMMARY_SECONDS = 2.5
+MIN_PERSON_SUMMARY_SECONDS = 5.0
 
 
 def _label_for(names, class_id: int) -> str:
