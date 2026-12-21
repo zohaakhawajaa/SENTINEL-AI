@@ -1,0 +1,9 @@
+# Sentinel local tracking profile based on Ultralytics ByteTrack.
+# IDs are temporary within a processing session and are not identity claims.
+tracker_type: bytetrack
+track_high_thresh: 0.30
+track_low_thresh: 0.05
+new_track_thresh: 0.35
+track_buffer: 90
+match_thresh: 0.80
+fuse_score: true
