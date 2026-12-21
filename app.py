@@ -611,8 +611,11 @@ def _live_monitor() -> None:
     st.info(
         "Model labels are candidates. Loitering uses sustained stationary tracking."
     )
+    dependencies = _runtime_dependencies()
     missing_dependencies = [
-        name for name, installed in _runtime_dependencies().items() if not installed
+        name
+        for name, installed in dependencies.items()
+        if not installed and name != "Browser camera streaming"
     ]
     if missing_dependencies:
         st.warning(
