@@ -27,6 +27,7 @@ from detection.stability import (
     smooth_track_box,
     ACTIVITY_CONFIRMATION_VOTES,
     ACTIVITY_VOTE_WINDOW,
+    box_iou,
     deduplicate_activity_detections,
     is_confirmed_activity_candidate,
     is_repeated_suspicious_candidate,
@@ -41,6 +42,7 @@ from detection.stability import (
 
 SUSPICIOUS_ACTIONS = {"concealing"}
 ALERT_LABELS = {"victim", "weapon", "suspicious-suspect"}
+MIN_PERSON_SUMMARY_SECONDS = 2.5
 
 
 def _label_for(names, class_id: int) -> str:
@@ -205,6 +207,7 @@ def analyze_video(
             )[0]
             tracked_boxes = tracked_result.boxes
             detections = []
+            person_candidates = []
             detection_confidence_by_track = {}
             fallback_supported_track_ids = set()
             if tracked_boxes is not None and len(tracked_boxes):
@@ -220,6 +223,8 @@ def analyze_video(
                     box = sanitize_box(box, width, height)
                     if box is None:
                         continue
+                    if float(score) >= MIN_PERSON_DETECTION_CONFIDENCE:
+                        person_candidates.append(box)
                     if track_id is not None and int(track_id) in seen_ids:
                         continue
                     detections.append((box, track_id))
@@ -485,6 +490,21 @@ def analyze_video(
                         annotation_regions,
                     )
 
+            confirmed_boxes = [box for box, track_id in detections if track_id is not None]
+            for candidate in person_candidates:
+                if any(box_iou(candidate, confirmed) >= 0.35 for confirmed in confirmed_boxes):
+                    continue
+                x1, y1, x2, y2 = candidate
+                color = (0, 190, 255)
+                cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 2)
+                draw_person_annotation(
+                    annotated,
+                    candidate,
+                    "Person · CHECKING",
+                    color,
+                    annotation_regions,
+                )
+
             writer.write(annotated)
             frame_index += 1
 
@@ -510,6 +530,8 @@ def analyze_video(
     for track_id, state in sorted(tracks.items()):
         if (
             state.get("frames_seen", 0) < MIN_CONFIRMED_TRACK_FRAMES
+            or state.get("frames_seen", 0)
+            < max(MIN_CONFIRMED_TRACK_FRAMES, int(round(fps * MIN_PERSON_SUMMARY_SECONDS)))
             or state.get("display_person_id") is None
         ):
             continue
