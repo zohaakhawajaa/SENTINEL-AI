@@ -1,9 +1,10 @@
-"""Threaded USB-webcam inference for the live monitoring page."""
+"""Threaded camera-frame inference for server USB and browser video sources."""
 
 from __future__ import annotations
 
 import threading
 import time
+from queue import Empty, Full, Queue
 from collections import deque
 from datetime import datetime
 
@@ -54,12 +55,15 @@ class LiveMonitor:
         lstm_stride: int = 5,
         anomaly_stride: int = 5,
         loiter_seconds_threshold: float = 30.0,
+        browser_frames: bool = False,
     ) -> None:
         self.device_index = device_index
         self.confidence = confidence
         self.lstm_stride = lstm_stride
         self.anomaly_stride = anomaly_stride
         self.loiter_seconds_threshold = loiter_seconds_threshold
+        self.browser_frames = browser_frames
+        self._frame_queue: Queue[np.ndarray] = Queue(maxsize=1)
         self._stop_event = threading.Event()
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
@@ -71,7 +75,11 @@ class LiveMonitor:
         self._stop_event.clear()
         self._state = {
             "running": True,
-            "status": "Loading models and opening webcam...",
+            "status": (
+                "Loading models for browser camera..."
+                if self.browser_frames
+                else "Loading models and opening webcam..."
+            ),
             "frame_jpeg": None,
             "frames_processed": 0,
             "people_visible": 0,
@@ -85,6 +93,22 @@ class LiveMonitor:
         }
         self._thread = threading.Thread(target=self._run, name="sentinel-webcam", daemon=True)
         self._thread.start()
+
+    def submit_frame(self, frame: np.ndarray) -> None:
+        """Submit the latest browser camera frame, dropping stale queued frames."""
+        if not self.browser_frames or frame is None or self._stop_event.is_set():
+            return
+        try:
+            self._frame_queue.put_nowait(frame)
+        except Full:
+            try:
+                self._frame_queue.get_nowait()
+            except Empty:
+                pass
+            try:
+                self._frame_queue.put_nowait(frame)
+            except Full:
+                pass
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -116,15 +140,23 @@ class LiveMonitor:
             action_classes = registry.read_action_classes()
             registry.reset_tracker(person_model)
 
-            capture = cv2.VideoCapture(self.device_index)
-            if not capture.isOpened():
-                raise RuntimeError(
-                    f"Could not open USB camera index {self.device_index}. "
-                    "Check that it is connected and not in use by another application."
-                )
-            capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            if not self.browser_frames:
+                capture = cv2.VideoCapture(self.device_index)
+                if not capture.isOpened():
+                    raise RuntimeError(
+                        f"Could not open USB camera index {self.device_index}. "
+                        "This mode can only use a camera attached to the computer running "
+                        "Sentinel AI. On a hosted app, choose Browser camera instead."
+                    )
+                capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
             fps = 25.0
-            self._update(status="Monitoring live webcam")
+            self._update(
+                status=(
+                    "Monitoring browser camera"
+                    if self.browser_frames
+                    else "Monitoring server USB camera"
+                )
+            )
 
             tracks: dict[int, dict] = {}
             pending_person_support: dict[int, deque] = {}
@@ -137,7 +169,14 @@ class LiveMonitor:
             scene_action_state: dict = {}
 
             while not self._stop_event.is_set():
-                ok, frame = capture.read()
+                if self.browser_frames:
+                    try:
+                        frame = self._frame_queue.get(timeout=0.5)
+                        ok = True
+                    except Empty:
+                        continue
+                else:
+                    ok, frame = capture.read()
                 if not ok or frame is None:
                     raise RuntimeError("The webcam stopped returning frames.")
 
@@ -518,7 +557,11 @@ class LiveMonitor:
                     for _, track_id in detections
                 )
                 self._update(
-                    status="Monitoring live webcam",
+                    status=(
+                        "Monitoring browser camera"
+                        if self.browser_frames
+                        else "Monitoring server USB camera"
+                    ),
                     frame_jpeg=jpeg.tobytes(),
                     frames_processed=frame_index + 1,
                     people_visible=people_visible,

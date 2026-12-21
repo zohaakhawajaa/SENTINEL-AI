@@ -80,17 +80,32 @@ python -m streamlit run app.py
 Open the local URL printed by Streamlit.
 On Windows, `run_app.bat` starts the app using `.venv312`.
 
-- Select **Live monitor** to start a connected USB webcam (camera index `0` is typical).
-  The page displays an annotated live feed, visible people, model signals, and recent alert
-   timestamps. Each tracked person gets a stable `Person 1`, `Person 2`, etc. label on
-   the bounding box. Unclassified tracks show `CHECKING`; normal labels require model
-   support, and repeated suspicious signals show a red review cue. Set the loiter review
-   duration to match the site. Connect the camera to the computer running Streamlit, and stop
-   monitoring before leaving the page.
+- Select **Live monitor** and choose **Browser camera** for a phone, laptop browser, or
+  hosted app. Grant the browser camera permission, then start the camera in the WebRTC
+  control. This mode sends frames from the browser to the server for local model inference;
+  it works over HTTPS and may need TURN relay credentials on restrictive networks. Choose
+  **USB camera on this computer** only when Streamlit and the camera run on the same machine.
+  A cloud server cannot open a USB camera attached to your personal laptop or phone.
+- The live page displays the annotated feed, visible people, model signals, and recent alert
+  timestamps. Each tracked person gets a stable `Person 1`, `Person 2`, etc. label on the
+  bounding box. Unclassified tracks show `CHECKING`; normal labels require model support,
+  and repeated suspicious signals show a red review cue. Set the loiter review duration to
+  match the site and stop monitoring when finished.
 - Select **Analyze video** to upload an MP4/AVI/MOV/MKV clip for testing or review.
 
 The first run loads the model checkpoints and can take longer. The default upload limit is
-512 MB. Webcam access is from the computer running Streamlit; processing stays local.
+512 MB. Uploaded videos and browser camera frames are processed by the machine hosting
+Streamlit; do not send footage to a host you do not trust.
+
+For Streamlit Community Cloud, deploy `app.py` from the `main` branch and select Python
+3.12 in Advanced settings. The browser-camera mode uses WebRTC; the component documents a
+TURN relay as necessary in some Community Cloud networks. If browser streaming fails, add
+Cloudflare TURN credentials in the app's Streamlit Secrets (never commit these values):
+
+```toml
+CLOUDFLARE_TURN_KEY_ID = "your-key-id"
+CLOUDFLARE_TURN_API_TOKEN = "your-api-token"
+```
 
 ## Local data
 
@@ -100,8 +115,12 @@ manage or remove it according to your organization's retention policy.
 
 ## Troubleshooting
 
-- **Missing LSTM files:** put `yolov8n.pt`, `action_recognition_model.h5`, and
-  `action_classes.txt` in the related-project folder, or set `SENTINEL_LSTM_DIR`.
+- **Missing LSTM files:** confirm `yolov8n.pt`, `action_recognition_model.h5`, and
+  `action_classes.txt` exist under `models/checkpoints/`, or set `SENTINEL_LSTM_DIR`.
+- **USB camera cannot open on a hosted app:** select **Browser camera**. USB camera index
+  access is available only when Sentinel AI runs on the same computer as the camera.
+- **Browser camera will not connect:** allow camera permission, use the HTTPS app URL, and
+  configure the optional Cloudflare TURN secrets above if the hosting network blocks WebRTC.
 - **Model load errors:** check the checkpoint path and install the dependencies in
   `requirements.txt` using a supported Python version.
 - **Not classified:** a person must be tracked for at least 20 frames before the LSTM

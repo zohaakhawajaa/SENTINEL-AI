@@ -9,11 +9,13 @@ import hashlib
 import html
 import importlib.util
 import json
+import os
 import traceback
 from datetime import datetime
 from pathlib import Path
 
 import cv2
+import numpy as np
 import streamlit as st
 
 from detection.pipeline import analyze_video
@@ -195,6 +197,7 @@ def _runtime_dependencies() -> dict[str, bool]:
         "PyTorch": importlib.util.find_spec("torch") is not None,
         "OpenCV": importlib.util.find_spec("cv2") is not None,
         "XGBoost": importlib.util.find_spec("xgboost") is not None,
+        "Browser camera streaming": importlib.util.find_spec("streamlit_webrtc") is not None,
     }
 
 
@@ -378,8 +381,11 @@ def _analyze() -> None:
         st.caption("MP4, AVI, MOV or MKV · Short clips run faster.")
         return
 
+    dependencies = _runtime_dependencies()
     missing_dependencies = [
-        name for name, installed in _runtime_dependencies().items() if not installed
+        name
+        for name, installed in dependencies.items()
+        if not installed and name != "Browser camera streaming"
     ]
     if missing_dependencies:
         st.warning(
@@ -587,6 +593,7 @@ def _live_status_panel(monitor: LiveMonitor) -> None:
     if snapshot.get("running"):
         if st.button("Stop live monitoring", type="secondary", key="stop_live_monitor"):
             monitor.stop()
+            st.session_state.pop("live_monitor", None)
             st.rerun()
     elif snapshot.get("status") == "Monitor stopped":
         st.info("Camera stopped.")
@@ -595,8 +602,8 @@ def _live_status_panel(monitor: LiveMonitor) -> None:
 def _live_monitor() -> None:
     _hero(
         "Live monitor",
-        "USB camera",
-        "Monitor an authorized local camera and inspect anonymous, track-by-track review cues.",
+        "Camera monitor",
+        "Use a browser camera on a phone or hosted app, or a USB camera attached to this computer.",
     )
     st.warning(
         "Monitor only authorized cameras. Verify every alert."
@@ -615,17 +622,26 @@ def _live_monitor() -> None:
 
     existing = st.session_state.get("live_monitor")
     is_running = existing is not None and existing.snapshot().get("running", False)
+    source_mode = st.radio(
+        "Camera source",
+        ("Browser camera (phone or hosted app)", "USB camera on this computer"),
+        horizontal=True,
+        disabled=is_running,
+        key="live_camera_source",
+    )
     controls, details = st.columns([1, 2], gap="medium")
     with controls:
-        device_index = st.number_input(
-            "USB camera index",
-            min_value=0,
-            max_value=10,
-            value=0,
-            step=1,
-            help="Usually 0 for the first camera.",
-            disabled=is_running,
-        )
+        device_index = 0
+        if source_mode == "USB camera on this computer":
+            device_index = st.number_input(
+                "USB camera index",
+                min_value=0,
+                max_value=10,
+                value=0,
+                step=1,
+                help="This camera must be attached to the computer running Sentinel AI.",
+                disabled=is_running,
+            )
         confidence = st.slider(
             "Detection confidence",
             0.1,
@@ -663,8 +679,13 @@ def _live_monitor() -> None:
         )
 
     start_disabled = bool(missing_dependencies) or is_running
-    if st.button(
-        "Start live monitoring",
+    browser_mode = source_mode == "Browser camera (phone or hosted app)"
+    browser_streaming_missing = browser_mode and not dependencies["Browser camera streaming"]
+    if browser_streaming_missing:
+        st.warning("Install `streamlit-webrtc` from requirements.txt to use a browser camera.")
+    start_disabled = start_disabled or browser_streaming_missing
+    if not is_running and st.button(
+        "Prepare browser camera" if browser_mode else "Start USB camera monitoring",
         type="primary",
         use_container_width=True,
         disabled=start_disabled,
@@ -675,13 +696,68 @@ def _live_monitor() -> None:
             lstm_stride=int(lstm_stride),
             anomaly_stride=int(anomaly_stride),
             loiter_seconds_threshold=float(loiter_seconds_threshold),
+            browser_frames=browser_mode,
         )
         st.session_state["live_monitor"] = monitor
         monitor.start()
         st.rerun()
 
     if existing is not None:
+        if existing.browser_frames and existing.snapshot().get("running"):
+            from streamlit_webrtc import WebRtcMode, webrtc_streamer
+
+            _load_turn_settings_from_secrets()
+            st.caption(
+                "Allow camera access when your browser asks. Frames are sent to the "
+                "Sentinel server for analysis; use HTTPS on a deployed app."
+            )
+            webrtc_streamer(
+                key="sentinel-browser-camera",
+                mode=WebRtcMode.SENDRECV,
+                video_frame_callback=_browser_camera_callback(existing),
+                media_stream_constraints={
+                    "video": {
+                        "width": {"ideal": 640},
+                        "height": {"ideal": 480},
+                        "frameRate": {"ideal": 12, "max": 15},
+                    },
+                    "audio": False,
+                },
+                rtc_configuration={
+                    "iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]
+                },
+                async_processing=True,
+            )
         _live_status_panel(existing)
+
+
+def _load_turn_settings_from_secrets() -> None:
+    """Expose optional Streamlit secrets to streamlit-webrtc's TURN lookup."""
+    try:
+        key_id = st.secrets.get("CLOUDFLARE_TURN_KEY_ID", "")
+        api_token = st.secrets.get("CLOUDFLARE_TURN_API_TOKEN", "")
+    except Exception:
+        return
+    if key_id and api_token:
+        os.environ["CLOUDFLARE_TURN_KEY_ID"] = str(key_id)
+        os.environ["CLOUDFLARE_TURN_API_TOKEN"] = str(api_token)
+
+
+def _browser_camera_callback(monitor: LiveMonitor):
+    """Pass browser camera frames into the monitor's bounded inference queue."""
+    import av
+
+    def process(frame):
+        monitor.submit_frame(frame.to_ndarray(format="bgr24"))
+        snapshot = monitor.snapshot()
+        jpeg = snapshot.get("frame_jpeg")
+        if jpeg:
+            annotated = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+            if annotated is not None:
+                return av.VideoFrame.from_ndarray(annotated, format="bgr24")
+        return frame
+
+    return process
 
 
 def _person_result_status(track: dict, current_policy: bool) -> str:
